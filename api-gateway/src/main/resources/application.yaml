@@ -1,0 +1,37 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    gateway:
+      server:
+        webflux:
+          globalcors:
+            cors-configurations:
+              '[/**]':
+                allowedOrigins: "*"
+                allowedMethods: "*"
+                allowedHeaders: "*"
+          routes:
+            - id: auth-wallet-route
+              uri: lb://AUTH-WALLET-SERVICE
+              predicates:
+                - Path=/api/auth/**, /api/wallets/**
+            - id: auction-catalog-route
+              uri: lb://AUCTION-CATALOG-SERVICE
+              predicates:
+                - Path=/api/auctions/**
+            - id: bidding-engine-route
+              uri: lb://BIDDING-ENGINE-SERVICE
+              predicates:
+                - Path=/api/bids/**
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://localhost:8761/eureka/
+
+jwt:
+  secret: ${JWT_SECRET:changeme-dev-only-key-at-least-32-chars}

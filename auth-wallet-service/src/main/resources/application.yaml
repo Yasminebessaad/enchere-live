@@ -1,0 +1,22 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: auth-wallet-service
+  datasource:
+    url: jdbc:mysql://localhost:3307/wallet_db?useSSL=false&allowPublicKeyRetrieval=true
+    username: ${DB_USER:}
+    password: ${DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://localhost:8761/eureka/
+
+jwt:
+  secret: ${JWT_SECRET:changeme-dev-only-key-at-least-32-chars}

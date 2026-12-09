@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <title>Live Bidding Platform — Temps Réel (SSE + Kafka)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 24px; }
+    .container { max-width: 960px; margin: auto; display: grid; gap: 20px; }
+    .card { background: #1e293b; border-radius: 12px; padding: 20px; border: 1px solid #334155; }
+    h1, h2 { margin-top: 0; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    input, button { padding: 10px 14px; border-radius: 8px; border: 1px solid #475569; font-size: 14px; }
+    input { background: #0f172a; color: #f8fafc; }
+    button { background: #2563eb; color: white; border: none; cursor: pointer; font-weight: 600; }
+    button:hover { background: #1d4ed8; }
+    .badge { padding: 4px 10px; border-radius: 999px; font-size: 12px; background: #059669; }
+    .price { font-size: 32px; font-weight: 700; color: #38bdf8; }
+    #log { background: #020617; padding: 12px; border-radius: 8px; height: 180px; overflow-y: auto; font-family: monospace; font-size: 13px; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <h1>Salle d'Enchères en Temps Réel</h1>
+
+  <!-- 1. Connexion JWT -->
+  <div class="card">
+    <h2>1. Authentification JWT & Portefeuille</h2>
+    <div class="row">
+      <input id="username" placeholder="Utilisateur (alice ou bob)" value="alice" />
+      <input id="password" type="password" placeholder="Mot de passe" value="123" />
+      <button onclick="login()">Se connecter</button>
+      <button onclick="refreshWallet()" style="background:#475569;">Actualiser solde</button>
+    </div>
+    <p id="walletInfo" style="margin-bottom:0; color:#94a3b8;">Non connecté</p>
+  </div>
+
+  <!-- 2. Création ou sélection d'enchère -->
+  <div class="card">
+    <h2>2. Enchère Active & Flux SSE</h2>
+    <div class="row" style="margin-bottom:12px;">
+      <input id="auctionIdInput" type="number" placeholder="ID Enchère" value="1" />
+      <button onclick="connectAuction()">Suivre cette enchère (SSE)</button>
+      <button onclick="createDemoAuction()" style="background:#0d9488;">+ Créer enchère (5 min)</button>
+    </div>
+    <div id="auctionBox">
+      <div class="row" style="justify-content:space-between;">
+        <div>
+          <strong id="auctionTitle">Aucune enchère sélectionnée</strong>
+          <span id="auctionStatus" class="badge">—</span>
+        </div>
+        <div class="price" id="currentPrice">0.00 €</div>
+      </div>
+      <p id="highestBidder" style="color:#cbd5e1;">Meilleur enchérisseur : —</p>
+      <div class="row">
+        <input id="bidAmount" type="number" placeholder="Votre mise (€)" />
+        <button onclick="placeBid()">Enchérir maintenant</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Journal temps réel -->
+  <div class="card">
+    <h2>3. Flux d'événements en direct (Server-Sent Events)</h2>
+    <div id="log"></div>
+  </div>
+</div>
+
+<script>
+  const API = "http://localhost:8080";
+  let token = "";
+  let userId = null;
+  let eventSource = null;
+
+  function log(msg) {
+    const el = document.getElementById("log");
+    el.innerHTML = `[${new Date().toLocaleTimeString()}] ${msg}<br>` + el.innerHTML;
+  }
+
+  async function login() {
+    const username = document.getElementById("username").value;
+    const password = document.getElementById("password").value;
+    const res = await fetch(`${API}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password })
+    });
+    if (!res.ok) return alert("Échec de connexion");
+    const data = await res.json();
+    token = data.token;
+    userId = data.userId;
+    log(`Connecté en tant que <b>${data.username}</b> (userId=${userId})`);
+    refreshWallet();
+  }
+
+  async function refreshWallet() {
+    if (!token || !userId) return;
+    const res = await fetch(`${API}/api/wallets/${userId}`, {
+      headers: { "Authorization": `Bearer ${token}` }
+    });
+    const w = await res.json();
+    document.getElementById("walletInfo").innerText =
+      `Utilisateur #${userId} | Solde disponible : ${w.availableBalance} € | Réservé : ${w.reservedBalance} €`;
+  }
+
+  async function createDemoAuction() {
+    if (!token) return alert("Connectez-vous d'abord");
+    const res = await fetch(`${API}/api/auctions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
+      body: JSON.stringify({
+        title: "Montre Omega Speedmaster",
+        description: "Édition collector",
+        startingPrice: 1000,
+        durationMinutes: 5
+      })
+    });
+    const auction = await res.json();
+    document.getElementById("auctionIdInput").value = auction.id;
+    log(`Enchère #${auction.id} créée (${auction.title})`);
+    connectAuction();
+  }
+
+  async function connectAuction() {
+    const id = document.getElementById("auctionIdInput").value;
+    const res = await fetch(`${API}/api/auctions/${id}`);
+    if (!res.ok) return alert("Enchère introuvable");
+    const a = await res.json();
+
+    document.getElementById("auctionTitle").innerText = `#${a.id} — ${a.title}`;
+    document.getElementById("auctionStatus").innerText = a.status;
+    document.getElementById("currentPrice").innerText = `${a.currentPrice} €`;
+    document.getElementById("highestBidder").innerText = `Meilleur enchérisseur : ${a.highestBidderId ? "User #" + a.highestBidderId : "Aucun"}`;
+
+    if (eventSource) eventSource.close();
+    eventSource = new EventSource(`${API}/api/bids/stream/${id}`);
+    eventSource.addEventListener("connected", e => log(`SSE : ${e.data}`));
+    eventSource.addEventListener("bid-update", e => {
+      const ev = JSON.parse(e.data);
+      document.getElementById("currentPrice").innerText = `${ev.amount} €`;
+      document.getElementById("highestBidder").innerText = `Meilleur enchérisseur : User #${ev.bidderId}`;
+      log(`NOUVELLE MISE : ${ev.amount} € par User #${ev.bidderId}`);
+      refreshWallet();
+    });
+  }
+
+  async function placeBid() {
+    if (!token) return alert("Connectez-vous d'abord");
+    const auctionId = Number(document.getElementById("auctionIdInput").value);
+    const amount = Number(document.getElementById("bidAmount").value);
+    const res = await fetch(`${API}/api/bids`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
+      body: JSON.stringify({ auctionId, amount })
+    });
+    if (!res.ok) {
+      const err = await res.text();
+      log(`Mise refusée : ${err}`);
+      return;
+    }
+    refreshWallet();
+  }
+</script>
+</body>
+</html>
